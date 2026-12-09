@@ -2,7 +2,7 @@
 // @name         NexusMods 中文化插件
 // @namespace    https://github.com/SychO3/nexusmods-chinese
 // @description  仅翻译 Nexus Mods 界面元素为简体中文，不修改 Mod 标题和描述。
-// @version      0.2.2
+// @version      0.2.3
 // @author       SychO
 // @match        https://*.nexusmods.com/*
 // @match        https://nexusmods.com/*
@@ -10,7 +10,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
-// @require https://raw.githubusercontent.com/SychO3/nexusmods-chinese/gh-pages/nexusmods-locals.js
+// @require https://update.greasyfork.org/scripts/556780/NexusMods%20%E4%B8%AD%E6%96%87%E5%8C%96-%E8%AF%8D%E5%BA%93.js
 // @supportURL   https://github.com/SychO3/nexusmods-chinese/issues
 // @license      MIT
 // ==/UserScript==
@@ -1535,11 +1535,70 @@
     }
   }
 
+  /**
+   * 新版下载 UI：NexusMods 改版后下载按钮位于 `mod-download-modal` web component
+   * 的 shadow DOM 中（旧的 .icon-manual / .icon-nmm 已不存在）。
+   * 组件支持 `manual-href-override` 属性：设置后"手动"按钮变为直链 <a>，
+   * 点击直接下载，跳过弹窗内的 5 秒倒计时。
+   */
+  function enhanceDownloadModal(modal) {
+    let file;
+    try {
+      file = JSON.parse(modal.getAttribute('file'));
+    } catch (e) {
+      return;
+    }
+    if (!file || !file.downloadUrl) {
+      return;
+    }
+    if (modal.getAttribute('manual-href-override') === file.downloadUrl) {
+      return;
+    }
+    modal.setAttribute('manual-href-override', file.downloadUrl);
+    // observedAttributes 仅监听 eligible-for-free-trial，需手动触发一次重渲染
+    if (typeof modal.render === 'function') {
+      modal.render();
+    }
+  }
+
+  function watchDownloadModals() {
+    const modalObserver = new MutationObserver((muts) => {
+      for (const mut of muts) {
+        if (mut.type === 'attributes') {
+          enhanceDownloadModal(mut.target);
+          continue;
+        }
+        for (const node of mut.addedNodes) {
+          if (!(node instanceof Element)) {
+            continue;
+          }
+          if (node.tagName === 'MOD-DOWNLOAD-MODAL') {
+            enhanceDownloadModal(node);
+          } else {
+            node.querySelectorAll?.('mod-download-modal').forEach(enhanceDownloadModal);
+          }
+        }
+      }
+    });
+    if (document.body) {
+      modalObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['file']
+      });
+    }
+    document.querySelectorAll('mod-download-modal').forEach(enhanceDownloadModal);
+  }
+
   function setupDirectDownload() {
     try {
       if (!PAGE_WINDOW.USER_ID) {
         return;
       }
+
+      // 新版下载 UI（mod-download-modal）
+      watchDownloadModals();
 
       const icons = [
         ...document.querySelectorAll('.icon-manual'),
