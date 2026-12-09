@@ -2,7 +2,7 @@
 // @name         NexusMods 中文化插件
 // @namespace    https://github.com/SychO3/nexusmods-chinese
 // @description  仅翻译 Nexus Mods 界面元素为简体中文，不修改 Mod 标题和描述。
-// @version      0.2.3
+// @version      0.2.4
 // @author       SychO
 // @match        https://*.nexusmods.com/*
 // @match        https://nexusmods.com/*
@@ -1538,9 +1538,60 @@
   /**
    * 新版下载 UI：NexusMods 改版后下载按钮位于 `mod-download-modal` web component
    * 的 shadow DOM 中（旧的 .icon-manual / .icon-nmm 已不存在）。
-   * 组件支持 `manual-href-override` 属性：设置后"手动"按钮变为直链 <a>，
-   * 点击直接下载，跳过弹窗内的 5 秒倒计时。
+   *
+   * 免费用户无法直接访问 /api/files/{uid}/download（服务器会 302 跳回下载入口页），
+   * 必须先用数字 file_id POST GenerateDownloadUrl 换取带 token 的 CDN 签名直链。
+   * 数字 file_id 页面上不存在，只能靠服务器的 302 跳转地址携带（?tab=files&file_id=X）。
+   * 流程：跟随一次 302 拿到 file_id（拿到响应头即中止，不下载内容）→ POST 换签名直链
+   * → 跳转下载。全程跳过弹窗与 5 秒倒计时。
    */
+  async function downloadViaApi(downloadUrl) {
+    // 1. 从 302 跳转中提取数字 file_id
+    let fileId = null;
+    try {
+      const ctrl = new AbortController();
+      const resp = await fetch(downloadUrl, { redirect: 'follow', credentials: 'include', signal: ctrl.signal });
+      const finalUrl = resp.url;
+      ctrl.abort(); // 只需要最终 URL，不需要文件内容
+      const m = finalUrl.match(/[?&]file_id=(\d+)/);
+      fileId = m ? m[1] : null;
+    } catch (e) {
+      // 网络错误或中止，走兜底
+    }
+
+    if (!fileId) {
+      // 拿不到数字 id（如服务器直接返回文件），退回原始直链
+      location.href = downloadUrl;
+      return;
+    }
+
+    // 2. 用数字 file_id 换取 CDN 签名直链
+    try {
+      const form = new URLSearchParams();
+      form.append('game_id', PAGE_WINDOW.current_game_id);
+      form.append('fid', fileId);
+      form.append('collection_id', '0');
+      const resp = await fetch('https://www.nexusmods.com/Core/Libs/Common/Managers/Downloads?GenerateDownloadUrl', {
+        method: 'POST',
+        credentials: 'include',
+        body: form.toString(),
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'X-Requested-With': 'XMLHttpRequest'
+        }
+      });
+      const data = await resp.json();
+      if (data && typeof data.url === 'string') {
+        location.href = data.url;
+        return;
+      }
+    } catch (e) {
+      // 换链接失败，走兜底
+    }
+
+    location.href = downloadUrl;
+  }
+
   function enhanceDownloadModal(modal) {
     let file;
     try {
@@ -1551,13 +1602,30 @@
     if (!file || !file.downloadUrl) {
       return;
     }
-    if (modal.getAttribute('manual-href-override') === file.downloadUrl) {
-      return;
+    // 设置 override 后"手动"按钮变为直链 <a>（不再弹出倒计时弹窗）。
+    // observedAttributes 仅监听 eligible-for-free-trial，需手动触发一次重渲染。
+    if (modal.getAttribute('manual-href-override') !== file.downloadUrl) {
+      modal.setAttribute('manual-href-override', file.downloadUrl);
+      if (typeof modal.render === 'function') {
+        modal.render();
+      }
     }
-    modal.setAttribute('manual-href-override', file.downloadUrl);
-    // observedAttributes 仅监听 eligible-for-free-trial，需手动触发一次重渲染
-    if (typeof modal.render === 'function') {
-      modal.render();
+    // 拦截"手动"直链点击，改走 GenerateDownloadUrl 签名下载（免费用户直链会被
+    // 服务器 302 弹回下载入口页，无法真正下载）。
+    if (!modal.__nmDlHooked) {
+      modal.__nmDlHooked = true;
+      modal.addEventListener('click', (e) => {
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
+          return; // 修饰键组合放行，允许用户在新标签打开
+        }
+        const path = e.composedPath ? e.composedPath() : [];
+        const anchor = path.find((el) => el instanceof HTMLAnchorElement && /\/api\/files\/\d+\/download/.test(el.getAttribute('href') || ''));
+        if (!anchor) {
+          return;
+        }
+        e.preventDefault();
+        downloadViaApi(anchor.href);
+      });
     }
   }
 
