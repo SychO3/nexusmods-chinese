@@ -3015,6 +3015,13 @@
     '.ad-container',
     '.ad-slot',
     '.advertisement',
+    // 顶部/侧边广告位容器（billboard 横幅、视频广告、左右贴边竖幅）
+    '.ads-holder',
+    '.ads-top',
+    '.ad-billboard',
+    '.ad-video',
+    '.ad-vertical_sticky_left',
+    '.ad-vertical_sticky_right',
     '.premium-upsell-banner',
     '.new-new-premium-banner',
     '#freeTrialBanner',
